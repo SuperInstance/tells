@@ -537,24 +537,36 @@ class Compass:
                 return None
             yaw = fit[2]
         else:
-            # Two tells left: the axis through them, fore end to aft end.
-            fore, aft = (nids[1], nids[0]) if xs[1] > xs[0] else (nids[0], nids[1])
-            yaw = math.atan2(aligned[fore][0][0] - aligned[aft][0][0],
-                             aligned[fore][0][1] - aligned[aft][0][1])
+            # Two tells left: the azimuth of the line between them, less the
+            # angle that line makes with the keel. The survivors need not be
+            # on the same side of the boat (bow-port and stern-starboard sit
+            # 11 deg off the axis).
+            a, b = nids
+            pa, pb = aligned[a][0], aligned[b][0]
+            dx = self.layout[b][0] - self.layout[a][0]
+            dy = self.layout[b][1] - self.layout[a][1]
+            yaw = (math.atan2(pb[0] - pa[0], pb[1] - pa[1])
+                   + math.atan2(dy, dx))
         # Sensitivity of this epoch's yaw to error, from the 2-D weighted
         # Procrustes linearization: d(yaw)/d(node i's lateral offset) has
         # magnitude w_i * r_i / sum_j(w_j * r_j^2) with r_i the node's
-        # 2-D radius sqrt(x^2+y^2) -- the athwartships spread dilutes yaw
-        # sensitivity, which the old sqrt(2)/sqrt(sum lever^2) hand factor
-        # ignored (the sweep measured it 0.80-0.97 across baselines).
-        wr2 = sum(w * (self.layout[nid][0] ** 2 + self.layout[nid][1] ** 2)
-                  for nid, w in zip(nids, weights))
+        # 2-D radius about the weighted centroid (not about the origin of
+        # the layout, which is arbitrary) -- the athwartships spread dilutes
+        # yaw sensitivity, which the old sqrt(2)/sqrt(sum lever^2) hand
+        # factor ignored (the sweep measured it 0.80-0.97 across baselines).
+        cx = sum(w * self.layout[nid][0] for nid, w in zip(nids, weights)) / info
+        cy = sum(w * self.layout[nid][1] for nid, w in zip(nids, weights)) / info
+        radii = [math.hypot(self.layout[nid][0] - cx, self.layout[nid][1] - cy)
+                 for nid in nids]
+        wr2 = sum(w * r * r for w, r in zip(weights, radii))
         fix_coef = {}
         node_coef = {}
         if wr2 > 0.0:
-            for nid, w in zip(nids, weights):
-                x, y, _ = self.layout[nid]
-                d = w * math.hypot(x, y) / wr2
+            for nid, w, r in zip(nids, weights, radii):
+                if len(nids) == 2:
+                    d = 1.0 / sum(radii)  # one over the separation
+                else:
+                    d = w * r / wr2
                 node_coef[nid] = d
                 for ft, wj in aligned[nid][2]:
                     fix_coef[(nid, ft)] = d * wj

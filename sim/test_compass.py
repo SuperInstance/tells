@@ -336,5 +336,35 @@ class TestColdStartHonesty(unittest.TestCase):
         self.assertLessEqual(ratio, 1.5)
 
 
+class TestGeometry(unittest.TestCase):
+    """Noise-free fixes: anything wrong here is geometry, not statistics."""
+
+    def _reading(self, keep, shift=0.0, heading=42.0):
+        layout = {n: (x + shift, y, z) for n, (x, y, z) in DEFAULT_LAYOUT.items()}
+        truth = BoatTruth(layout, heading_deg=heading)
+        compass = Compass(layout, const_bias_prior_m=0.9)
+        for t in (10.0, 70.0, 130.0):
+            for n in keep:
+                compass.ingest({"node": n, "t": t,
+                                "pos": list(truth.node_pos(n, t)), "sigma": 1.5})
+        compass.fuse(135.0)
+        return compass.report(135.0)
+
+    def test_two_survivors_on_opposite_sides_read_the_boat_heading(self):
+        for pair in (("bow-p", "stn-s"), ("bow-s", "stn-p"),
+                     ("bow-s", "mid-p"), ("mid-p", "stn-s")):
+            with self.subTest(pair=pair):
+                reading = self._reading(pair)
+                self.assertAlmostEqual(wrap180(reading.heading - 42.0), 0.0,
+                                       places=6)
+
+    def test_sigma_does_not_depend_on_where_the_layout_origin_is(self):
+        for keep in (tuple(DEFAULT_LAYOUT), ("bow-p", "stn-s"),
+                     ("bow-p", "bow-s", "mid-p")):
+            with self.subTest(keep=keep):
+                self.assertAlmostEqual(self._reading(keep, shift=100.0).sigma,
+                                       self._reading(keep).sigma, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()
