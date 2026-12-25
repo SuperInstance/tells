@@ -44,7 +44,7 @@ def mac_tag(key: bytes, *parts) -> bytes:
 
 
 def mac_ok(key: bytes, parts, expected_hex: str) -> bool:
-    if not isinstance(expected_hex, str):
+    if not isinstance(expected_hex, str) or not expected_hex.isascii():
         return False
     return hmac.compare_digest(mac_tag(key, *parts).hex(), expected_hex)
 

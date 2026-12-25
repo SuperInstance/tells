@@ -254,5 +254,80 @@ class TestTelemetryPath(unittest.TestCase):
         self.assertEqual(len(gw.events("telemetry_bad_mac")), 1)
 
 
+class TestHostileInput(unittest.TestCase):
+    """Frames nobody honest would send. None may stop a node or the gateway."""
+
+    BAD = [None, 7, "text", [], {}, {"proof": 5}, {"proof": "\u00e9"}]
+
+    def test_malformed_frames_do_not_crash(self):
+        w, bus, gw, nodes = bring_up(nids=["bow-p"])
+        fresh = Tell(w, bus, "stn-p")
+        press_button(w, fresh, hold_s=6.0)
+        w.run(w.now + 6.0)
+        self.assertTrue(gw.claim_node(fresh))    # a ceremony is under way
+        for bad in self.BAD:
+            for node in (nodes[0], fresh):
+                node.receive({"type": "CLAIM", "claim": bad}, "x")
+                node.receive({"type": "KEY", "key": bad}, "x")
+            proof = bad.get("proof") if isinstance(bad, dict) else bad
+            gw.receive({"type": "CLAIM_ACK", "proof": proof}, "x")
+            gw.receive({"type": "KEYACK", "proof": proof}, "x")
+            for who in (nodes[0], fresh):
+                who.receive({"type": "CLAIM", "claim": {
+                    "nonce": "00", "fleet_id": "boat", "pk": "00", "proof": proof}}, "x")
+
+    def _recorded(self, bus, node, w):
+        frames, orig = [], bus.broadcast
+        bus.broadcast = lambda s, f: (f.get("type") == "TELEMETRY" and frames.append(dict(f)),
+                                      orig(s, f))[1]
+        node.send_telemetry({"node": node.node_id, "t": 1.0, "pos": [0, 0, 0], "sigma": 1.5})
+        bus.broadcast = orig
+        w.run(w.now + 0.5)
+        return frames[0]
+
+    def _press_again(self, w, node):
+        press_button(w, node, hold_s=6.0)
+        w.run(w.now + 6.0)
+
+    def test_replay_is_refused_after_a_new_claim(self):
+        w, bus, gw, nodes = bring_up(nids=["bow-p"])
+        old = self._recorded(bus, nodes[0], w)
+        self._press_again(w, nodes[0])
+        self.assertTrue(gw.claim_node(nodes[0]))
+        w.run(w.now + 1.0)
+        self.assertEqual(nodes[0].state, CLAIMED)
+        gw.receive(dict(old, fleet_tag=gw.fleet_tag_now()), "x")
+        self.assertEqual(len(gw.fix_log), 1)
+        self._recorded(bus, nodes[0], w)         # and honest traffic still arrives
+        self.assertEqual(len(gw.fix_log), 2)
+
+    def test_replay_is_refused_after_a_claim_that_failed(self):
+        w, bus, gw, nodes = bring_up(nids=["bow-p"])
+        n = nodes[0]
+        old = self._recorded(bus, n, w)
+        self._press_again(w, n)
+        orig = bus.broadcast
+        bus.broadcast = lambda s, f: None        # nothing gets through
+        self.assertTrue(gw.claim_node(n))
+        w.run(w.now + 30.0)
+        bus.broadcast = orig
+        self.assertTrue(gw.events("ceremony_gave_up"))
+        self._press_again(w, n)
+        self.assertTrue(gw.claim_node(n))
+        w.run(w.now + 1.0)
+        gw.receive(dict(old, fleet_tag=gw.fleet_tag_now()), "x")
+        self.assertEqual(len(gw.fix_log), 1)
+
+    def test_a_peer_cannot_outlive_its_beacons_by_lying_about_the_time(self):
+        w, bus, gw, nodes = bring_up()
+        n = nodes[0]
+        n.receive({"type": "BEACON", "id": "ghost", "state": CLAIMED, "t": 1e9,
+                   "fleet_tag": fleet_tag(n.fleet_key, w.now)}, "x")
+        self.assertIn("ghost", n.peers)
+        w.run(w.now + 3600.0)
+        n._expire_peers()
+        self.assertNotIn("ghost", n.peers)
+
+
 if __name__ == "__main__":
     unittest.main()

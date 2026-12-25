@@ -12,7 +12,7 @@ exists yet, and nothing has run on an ESP32 or a boat.
 ```bash
 git clone https://github.com/SuperInstance/tells.git
 cd tells/sim
-python3 -m unittest discover -v   # 62 tests, under a minute
+python3 -m unittest discover -v   # 66 tests, under a minute
 python3 run_sim.py                # the compass line, three noise regimes
 ```
 
