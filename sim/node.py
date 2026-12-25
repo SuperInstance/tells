@@ -300,7 +300,7 @@ class Tell:
             self.peers[pid] = p
         p.state = frame.get("state")
         p.fleet_tag = frame.get("fleet_tag")
-        p.observe(frame.get("t", now), self.beacon_period)
+        p.observe(now, self.beacon_period)  # our clock, not theirs
         self._expire_peers()
 
     def _expire_peers(self):
@@ -321,7 +321,8 @@ class Tell:
         if now < self._lockout_until:
             self._log("claim_ignored_lockout")
             return
-        c = frame.get("claim") or {}
+        c = frame.get("claim")
+        c = c if isinstance(c, dict) else {}
         ng, fid, pk = c.get("nonce"), c.get("fleet_id"), c.get("pk")
         if not (isinstance(ng, str) and isinstance(fid, str) and isinstance(pk, str)):
             self._log("claim_malformed")
@@ -405,7 +406,8 @@ class Tell:
         del self._seen_nonces[:-MAX_NONCE_CACHE]
 
     def _on_key(self, frame):
-        body = frame.get("key") or {}
+        body = frame.get("key")
+        body = body if isinstance(body, dict) else {}
         fid, kf = body.get("fleet_id"), body.get("fleet_key")
         if not isinstance(fid, str) or not isinstance(kf, str):
             self._log("key_bad")

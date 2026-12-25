@@ -33,6 +33,7 @@ class Gateway:
         self.labels = {}       # node_id -> {"secret", "nonce", "pk"} (QR reads)
         self.pending = {}      # node_id -> ceremony state between CLAIM and KEY
         self.claimed = {}      # node_id -> {"fleet_key", "last_seq"}
+        self._replay_floor = {}  # node_id -> last seq ever accepted; outlives claims
         self.fleet_key = None  # K_f, common to the fleet
         self.roster = {}       # pseudonym -> last beacon (live table)
         self.fix_log = []      # verified telemetry payloads, in arrival order
@@ -104,7 +105,9 @@ class Gateway:
         entry["key_frame"] = {"type": "KEY", "key": {
             "fleet_id": self.fleet_id, "fleet_key": kf.hex(),
             "proof": proof.hex()}}
-        self.claimed[node_id] = {"fleet_key": kf, "last_seq": 0}
+        # Keep the replay floor across re-claims: K_f does not change.
+        last = self._replay_floor.get(node_id, 0)
+        self.claimed[node_id] = {"fleet_key": kf, "last_seq": last}
         self.log.append((self.world.now, "key_issued", node_id))
         self.radio.broadcast(self.id, entry["key_frame"])
         self._schedule_retry(node_id, which="key", attempts_left=5, delay=2.0)
@@ -124,6 +127,8 @@ class Gateway:
 
     def _on_ack(self, frame):
         proof = frame.get("proof", "")
+        if not isinstance(proof, str) or not proof.isascii():
+            return
         for node_id, entry in self.pending.items():
             label = self.labels.get(node_id)
             if not label:
@@ -140,6 +145,8 @@ class Gateway:
 
     def _on_keyack(self, frame):
         proof = frame.get("proof", "")
+        if not isinstance(proof, str) or not proof.isascii():
+            return
         for node_id, entry in self.pending.items():
             if entry["key_frame"] is None or entry["confirmed"]:
                 continue
@@ -166,7 +173,7 @@ class Gateway:
         if body.get("seq", 0) <= state["last_seq"]:
             self.log.append((self.world.now, "telemetry_replay", body.get("node")))
             return
-        state["last_seq"] = body["seq"]
+        state["last_seq"] = self._replay_floor[body["node"]] = body["seq"]
         self.fix_log.append((self.world.now, body["payload"]))
         if self.on_fix is not None:
             self.on_fix(body["payload"])

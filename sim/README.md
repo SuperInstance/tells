@@ -14,7 +14,7 @@ code comments cite the sections they implement).
 
 ```sh
 cd sim
-python3 -m unittest discover -v   # full suite (62 tests, ~45 s)
+python3 -m unittest discover -v   # full suite (66 tests, ~45 s)
 python3 run_sim.py                # demo: both noise regimes + a lossy radio
 python3 run_sim.py --seed 42 --duration 7200
 python3 sweep.py                  # parameter sweep: SWEEP.md + sweep.csv
